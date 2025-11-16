@@ -1,0 +1,166 @@
+### =========================
+### UniHelp - API Gateway Tests (REST Client)
+### Requiere: VS Code + extensión "REST Client"
+### =========================
+
+@gateway = http://localhost:8085
+@reqid = demo-{{randomInt 1000 9999}}
+@origin = http://localhost:5173
+
+###
+# Actuator - Health (gateway arriba)
+GET {{gateway}}/actuator/health
+
+> {% 
+client.test("Health UP", () => {
+  client.assert(response.status === 200, "status 200");
+  const body = response.body;
+  client.assert(body && (body.status === "UP" || body.status === "up"), "status UP");
+});
+%}
+
+###
+# Listado de rutas (si está expuesto)
+GET {{gateway}}/actuator/gateway/routes
+
+> {% 
+client.test("Actuator routes", () => {
+  client.assert(response.status === 200, "status 200");
+});
+%}
+
+###
+# Ruteo: Materias (resumen) con X-Request-Id
+GET {{gateway}}/api/asignaturas/resumen?cuat=1
+X-Request-Id: {{reqid}}
+Accept: application/json
+
+> {% 
+client.test("Materias resumen 200 + X-Request-Id", () => {
+  client.assert(response.status === 200, "status 200");
+  client.assert(response.headers.has("X-Request-Id"), "header X-Request-Id presente");
+  const data = response.body;
+  client.assert(Array.isArray(data), "body es array");
+});
+%}
+
+###
+# Ruteo: Materias (detalle inexistente) => 404
+GET {{gateway}}/api/asignaturas/NO-EXISTE
+Accept: application/json
+
+> {% 
+client.test("Detalle inexistente 404", () => {
+  client.assert(response.status === 404, "status 404 esperado");
+});
+%}
+
+###
+# Ruteo: Materias (detalle válido) - ajustar código si hace falta
+GET {{gateway}}/api/asignaturas/ISI-1AMI
+Accept: application/json
+
+> {% 
+client.test("Detalle asignatura OK", () => {
+  client.assert(response.status === 200, "status 200");
+  const a = response.body;
+  client.assert(a && a.codigo && a.nombre, "payload de asignatura válido");
+});
+%}
+
+###
+# Horarios: sugerir (sin X-Request-Id explícito → gateway debe generarlo)
+POST {{gateway}}/api/horarios/sugerir
+Content-Type: application/json
+
+{
+  "codigos": ["ISI-1AMI","ISI-1AGA","ISI-1AED"],
+  "preferencias": { "turnoPreferido": "M", "maxDias": 4 }
+}
+
+> {% 
+client.test("Sugerir horarios 200 + X-Request-Id autogenerado", () => {
+  client.assert(response.status === 200, "status 200");
+  client.assert(response.headers.has("X-Request-Id"), "gateway generó X-Request-Id");
+  const res = response.body;
+  client.assert(res && Array.isArray(res.items), "items presente");
+  client.assert(typeof res.diasTotales === "number", "diasTotales numérico");
+});
+%}
+
+###
+# CORS preflight: /api/horarios/sugerir
+OPTIONS {{gateway}}/api/horarios/sugerir
+Origin: {{origin}}
+Access-Control-Request-Method: POST
+Access-Control-Request-Headers: content-type,x-request-id
+
+> {% 
+client.test("CORS preflight OK", () => {
+  client.assert([200,204].includes(response.status), "200/204 esperado");
+  // Algunos gateways responden 200 con los headers CORS:
+  client.assert(response.headers.has("Access-Control-Allow-Origin"), "ACAO presente");
+  client.assert(response.headers.has("Access-Control-Allow-Methods"), "ACAM presente");
+});
+%}
+
+###
+# CORS real: POST con Origin permitido
+POST {{gateway}}/api/horarios/sugerir
+Origin: {{origin}}
+Content-Type: application/json
+X-Request-Id: {{reqid}}-cors
+
+{
+  "codigos": ["ISI-1AMI","ISI-1AGA"],
+  "preferencias": { "turnoPreferido": "M" }
+}
+
+> {% 
+client.test("CORS real OK", () => {
+  client.assert(response.status === 200, "status 200");
+  client.assert(response.headers.has("Access-Control-Allow-Origin"), "ACAO presente");
+});
+%}
+
+###
+# Logging & propagación de X-Request-Id (simple smoke)
+GET {{gateway}}/api/asignaturas?turno=M
+X-Request-Id: {{reqid}}-log
+Accept: application/json
+
+> {% 
+client.test("Logging + propagación X-Request-Id", () => {
+  client.assert(response.status === 200, "status 200");
+  client.assert(response.headers.has("X-Request-Id"), "X-Request-Id reaparece en respuesta");
+});
+%}
+
+###
+# Rate limit didáctico (umbral ~20 req/60s sobre /api/horarios/**).
+# Enviar este request varias veces rápidamente hasta obtener 429.
+POST {{gateway}}/api/horarios/sugerir
+Content-Type: application/json
+X-Request-Id: {{reqid}}-rl
+
+{
+  "codigos": ["ISI-1AMI","ISI-1AGA","ISI-1AED","ISI-1MDI"],
+  "preferencias": { "turnoPreferido": "M" }
+}
+
+> {% 
+client.test("Rate limit 200/429", () => {
+  client.assert([200,429].includes(response.status), "200 u 429 esperado según umbral");
+});
+%}
+
+###
+# (Opcional) Bombardeo manual del rate limit: ejecutá este bloque 10-15 veces 
+# seguidas (seleccioná y 'Send Request' repetidamente)
+POST {{gateway}}/api/horarios/sugerir
+Content-Type: application/json
+
+{
+  "codigos": ["ISI-1AMI","ISI-1AGA","ISI-1AED","ISI-1MDI","ISI-1ACO"],
+  "preferencias": { "turnoPreferido": "M" }
+}

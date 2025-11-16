@@ -1,0 +1,31 @@
+server:
+  port: 8085
+
+spring:
+  cloud:
+    gateway:
+      # Rutas de entrada
+      routes:
+        - id: materias
+          uri: http://localhost:8080
+          predicates:
+            - Path=/api/asignaturas/**, /api/comisiones/**
+        - id: horarios
+          uri: http://localhost:8081
+          predicates:
+            - Path=/api/horarios/**
+
+      # CORS global (podés ajustar orígenes)
+      globalcors:
+        corsConfigurations:
+          "[/**]":
+            allowedOrigins: "http://localhost:5173, http://localhost:4200, http://localhost:3000"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            allowCredentials: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "health,info,gateway"
